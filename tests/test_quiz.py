@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from quiz.bank import QUESTIONS, by_id
-from quiz.cli import QUIT, parse_choice
+from quiz.cli import QUIT, main, parse_choice
 from quiz.engine import QuizError, Session, select_questions
 from quiz.models import Question
 from quiz.storage import Store
@@ -118,6 +121,46 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(sum(i["total"] for i in self.store.category_stats()), 3)
         self.store.reset()
         self.assertEqual(self.store.stats().sessions, 0)
+
+
+class PlayOutputTests(unittest.TestCase):
+    def run_play(self, *options: str, answers: str = "A\ns\n") -> tuple[str, str, int]:
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "results.db"
+            with patch("sys.stdin", io.StringIO(answers)), redirect_stdout(out), redirect_stderr(err):
+                code = main(["--no-color", "play", "--db", str(db), "--no-shuffle", "-n", "2", *options])
+            self.assertEqual(code, 0)
+            with Store(db) as store:
+                score = store.stats().score
+        return out.getvalue(), err.getvalue(), score
+
+    def test_quiet_prints_only_saved_score(self) -> None:
+        out, err, score = self.run_play("--quiet", "--mode", "practice")
+        self.assertEqual(out, f"{score}\n")
+        self.assertEqual(err, "")
+
+    def test_quiet_does_not_report_an_incomplete_score(self) -> None:
+        for answers in ("q\n", "A\n"):
+            with self.subTest(answers=answers):
+                self.assertEqual(self.run_play("--quiet", answers=answers)[0], "")
+
+    def test_verbose_preserves_score_and_writes_diagnostics_to_stderr(self) -> None:
+        out, err, score = self.run_play("--verbose", "--seed", "7")
+        default, default_err, expected = self.run_play("--seed", "7")
+        self.assertEqual(score, expected)
+        self.assertIn("得分", default)
+        self.assertIn("得分", out)
+        self.assertEqual(default_err, "")
+        self.assertIn("results.db", err)
+        self.assertIn("seed=7", err)
+        self.assertEqual(err.count("耗时"), 2)
+        self.assertNotIn("\033", out + err)
+
+    def test_conflicting_output_options(self) -> None:
+        with self.assertRaises(SystemExit) as exc:
+            self.run_play("--quiet", "--verbose")
+        self.assertEqual(exc.exception.code, 2)
 
 
 class UiTests(unittest.TestCase):

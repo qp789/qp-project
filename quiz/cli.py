@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import sys
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -57,18 +58,27 @@ def cmd_play(args: argparse.Namespace, console: Console) -> int:
     with Store(args.db) as store:
         session = Session(questions, mode=args.mode).start()
         mode_name = "练习（答完立即看解析）" if args.mode == "practice" else "考试（全部答完再看解析）"
-        console.rule("Python 自测")
-        console.write(f"题目：{len(questions)} 道    模式：{mode_name}")
-        console.write(f"题库：{len(QUESTIONS)} 道内置题    记录：{store.path}")
+        if not args.quiet:
+            console.rule("Python 自测")
+            console.write(f"题目：{len(questions)} 道    模式：{mode_name}")
+            console.write(f"题库：{len(QUESTIONS)} 道内置题    记录：{store.path}")
+        if args.verbose:
+            print(f"数据库：{store.path}", file=sys.stderr)
+            print(f"抽题：count={args.count} category={args.category} difficulty={args.difficulty} "
+                  f"seed={args.seed} shuffle={not args.no_shuffle}", file=sys.stderr)
 
+        show_questions = not args.quiet or sys.stdin.isatty()
         while not session.finished:
             question = session.current
             assert question is not None
-            console.question_card(question, session.position, session.total)
+            if show_questions:
+                console.question_card(question, session.position, session.total)
             parsed: object = ""
             while parsed == "":
                 try:
-                    raw = input(console.paint(PROMPT, "bold"))
+                    if args.quiet and show_questions:
+                        print(console.paint(PROMPT, "bold"), end="", file=sys.stderr, flush=True)
+                    raw = input("" if args.quiet else console.paint(PROMPT, "bold"))
                 except (EOFError, KeyboardInterrupt):
                     console.write()
                     console.info("输入已结束，本轮成绩未保存")
@@ -80,12 +90,17 @@ def cmd_play(args: argparse.Namespace, console: Console) -> int:
                 console.info("已退出本轮（成绩未保存）")
                 return 0
             answer = session.submit(parsed)  # type: ignore[arg-type]
-            if args.mode == "practice":
+            if args.verbose:
+                print(f"{question.id} 耗时：{answer.elapsed:.3f} 秒", file=sys.stderr)
+            if args.mode == "practice" and not args.quiet:
                 console.feedback(question, answer)
 
         result = session.result()
         best_before = store.stats().best_score
         store.save(result)
+        if args.quiet:
+            print(result.score)
+            return 0
         console.summary(result, max(best_before, result.score), new_record=result.score > best_before)
         if not args.no_review:
             wrong = [
@@ -211,6 +226,9 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--seed", type=int, help="随机种子，便于复现同一套题")
     play.add_argument("--no-shuffle", action="store_true", help="按题库顺序出题")
     play.add_argument("--no-review", action="store_true", help="结束后不展示错题回顾")
+    output = play.add_mutually_exclusive_group()
+    output.add_argument("--quiet", action="store_true", help="标准输出只显示最终得分")
+    output.add_argument("--verbose", action="store_true", help="额外显示抽题参数、数据库路径与每题耗时")
     play.set_defaults(func=cmd_play)
 
     listing = sub.add_parser("list", help="查看题库")
@@ -247,9 +265,11 @@ def main(argv: list[str] | None = None) -> int:
         args.func = cmd_play
         for name, value in (("count", 10), ("category", []), ("difficulty", []),
                             ("mode", "exam"), ("seed", None),
-                            ("no_shuffle", False), ("no_review", False)):
+                            ("no_shuffle", False), ("no_review", False),
+                            ("quiet", False), ("verbose", False)):
             setattr(args, name, value)
-    console = Console(color=False if getattr(args, "no_color", False) else None)
+    console = Console(color=False if getattr(args, "no_color", False) else None,
+                      stream=sys.stderr if getattr(args, "quiet", False) else sys.stdout)
     try:
         return int(args.func(args, console))
     except QuizError as exc:

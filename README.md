@@ -60,12 +60,24 @@ python3 main.py reset --yes     # 清空记录
 
 | 命令 | 说明 |
 | --- | --- |
-| `play` | 开始一轮答题：`-n/--count`、`-c/--category`、`-d/--difficulty`、`--mode`、`--seed`、`--no-shuffle`、`--no-review` |
+| `play` | 开始一轮答题：`-n/--count`、`-c/--category`、`-d/--difficulty`、`--mode`、`--seed`、`--no-shuffle`、`--no-review`、`--quiet` 或 `--verbose` |
 | `list` | 列出题库（可按分类过滤） |
 | `stats` | 全局统计 + 分类正确率 |
 | `history` | 历史轮次（`-l/--limit`） |
 | `export` | 导出历史：`-f json\|csv`、`-o 路径` |
 | `reset` | 清空记录（`--yes` 跳过确认） |
+
+### 答题输出
+
+- 默认显示题目、进度、得分及错题回顾。
+- `play --quiet` 仅在答完并保存后向标准输出写一行整数得分。用管道输入时不显示题目；
+  在终端作答时，题目和提示写入标准错误。提前退出不输出得分。
+- `play --verbose` 保留默认输出，另向标准错误写入数据库路径、抽题参数和每题耗时。
+- 两个选项互斥，均可与 `--no-color` 一起使用；得分行和调试信息不带颜色。
+
+```bash
+printf 'A\ns\n' | python3 main.py play -n 2 --no-shuffle --quiet
+```
 
 ## 题目
 
